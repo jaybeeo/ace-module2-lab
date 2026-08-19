@@ -6,6 +6,7 @@
 import { type Request, type Response, type NextFunction } from 'express'
 import { ProductModel } from '../models/product'
 import { BasketModel } from '../models/basket'
+import { UserModel } from '../models/user'
 import * as challengeUtils from '../lib/challengeUtils'
 
 import * as utils from '../lib/utils'
@@ -16,12 +17,42 @@ export function retrieveBasket () {
   return async (req: Request, res: Response, next: NextFunction) => {
     try {
       const id = req.params.id
-      const basket = await BasketModel.findOne({ where: { id }, include: [{ model: ProductModel, paranoid: false, as: 'Products' }] })
+
+      const user = security.authenticatedUsers.from(req)
+      if (!user) {
+        res.status(401).send('Unauthorized')
+        return
+      }
+
+      let userBasketId = user.bid
+      if (!userBasketId && user.data) {
+        let userId = user.data.id
+        if (!userId && user.data.email) {
+          const dbUser = await UserModel.findOne({ where: { email: user.data.email } })
+          if (dbUser) {
+            userId = dbUser.id
+          }
+        }
+        if (userId) {
+          const dbBasket = await BasketModel.findOne({ where: { UserId: userId } })
+          if (dbBasket) {
+            userBasketId = dbBasket.id
+          }
+        }
+      }
+
       /* jshint eqeqeq:false */
       challengeUtils.solveIf(challenges.basketAccessChallenge, () => {
-        const user = security.authenticatedUsers.from(req)
-        return user && id && id !== 'undefined' && id !== 'null' && id !== 'NaN' && user.bid && user?.bid != parseInt(id, 10) // eslint-disable-line eqeqeq
+        return user && id && id !== 'undefined' && id !== 'null' && id !== 'NaN' && userBasketId && Number(userBasketId) !== Number(id)
       })
+
+      if (!userBasketId || Number(userBasketId) !== Number(id)) {
+        res.status(403).send('Forbidden')
+        return
+      }
+
+      const basket = await BasketModel.findOne({ where: { id }, include: [{ model: ProductModel, paranoid: false, as: 'Products' }] })
+
       if (((basket?.Products) != null) && basket.Products.length > 0) {
         for (let i = 0; i < basket.Products.length; i++) {
           basket.Products[i].name = req.__(basket.Products[i].name)
